@@ -3,7 +3,7 @@
 Asistente virtual personal escrita en Python.
 
 ## ¿Qué hace?
-- [Describe aquí las funciones, ej: responde comandos de voz, abre programas, etc.]
+Genera una Asistente que funciona con comando de voz para que controles tu Pc sin tener que usar el mouse o teclado
 
 ## Requisitos
 - Python 3.x
