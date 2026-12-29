@@ -203,6 +203,8 @@ class MainActivity : Activity() {
         val ip = buscarPc()
         val r = pedir("http://$ip:8765/vincular", JSONObject().put("codigo", codigo))
         prefs.edit().putString("ip", ip).putString("token", r.getString("token")).apply()
+        val clave = r.optString("clave")
+        if (clave.isNotEmpty()) prefs.edit().putString("clave", clave).apply()
         "Quedé vinculada con tu PC"
     }
 
