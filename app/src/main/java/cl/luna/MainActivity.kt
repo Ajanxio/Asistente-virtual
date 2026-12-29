@@ -21,6 +21,7 @@ class MainActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var cara: ImageView
     private lateinit var alPc: Switch
+    private lateinit var foto: ImageView
     private lateinit var voz: TextToSpeech
     private val hilo = Handler(Looper.getMainLooper())
     private var hablando = false
@@ -30,6 +31,8 @@ class MainActivity : Activity() {
         val raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32) }
         cara = ImageView(this)
         raiz.addView(cara, LinearLayout.LayoutParams(-1, 420))
+        foto = ImageView(this).apply { visibility = android.view.View.GONE; adjustViewBounds = true; setOnClickListener { visibility = android.view.View.GONE } }
+        raiz.addView(foto, LinearLayout.LayoutParams(-1, 600))
         alPc = Switch(this).apply { text = "Mandar órdenes al PC" }
         raiz.addView(alPc)
         chat = TextView(this).apply { textSize = 16f; text = prefs.getString("chat", "") }
@@ -100,13 +103,13 @@ class MainActivity : Activity() {
     private fun limpio(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}"), "").trim()
 
     private fun red(f: () -> String) = Thread {
-        val r = try { f() } catch (e: Exception) { "No pude conectarme. Revisa la red" }
+        val r = try { f() } catch (e: Exception) { "No pude conectarme (${e.javaClass.simpleName}). Revisa la red" }
         hilo.post { decir(r) }
     }.start()
 
     private fun pedir(url: String, cuerpo: JSONObject? = null, clave: String? = null): JSONObject {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 8000; c.readTimeout = 90000
+        c.connectTimeout = 8000; c.readTimeout = 300000
         clave?.let { c.setRequestProperty("x-goog-api-key", it) }
         if (cuerpo != null) {
             c.doOutput = true
@@ -122,6 +125,12 @@ class MainActivity : Activity() {
         if (frase.isBlank()) return
         anotar("Tú: $frase")
         var f = limpio(frase).replace(Regex("^(oye )?luna[ ,]*"), "")
+        if (f == "/dieta") { pedirDieta(); return }
+        if (Regex("^/(ejercicio|imagen)( |$)").containsMatchIn(f)) {
+            if (' ' !in f) decir("Escribe los datos después del comando, por ejemplo: /imagen en la playa. Para ejercicio: objetivo, nivel, días, casa o gimnasio y lesiones")
+            else { anotar("Luna: Trabajando en eso, puede tardar"); alPc(frase.trim()) }
+            return
+        }
         val remoto = Regex("^(en (el|mi) )?(pc|computador)[ ,:]+")
         if (alPc.isChecked || remoto.containsMatchIn(f)) { alPc(frase.replace(Regex("(?i)^(oye )?(luna[ ,]*)?(en (el|mi) )?(pc|computador)[ ,:]+"), "")); return }
         f = f.trim('.', '?', '!', ' ')
@@ -178,6 +187,8 @@ class MainActivity : Activity() {
     }
 
     private fun buscarPc(): String {
+        val fija = prefs.getString("ipfija", "")!!
+        if (fija.isNotEmpty()) return fija
         DatagramSocket().use { s ->
             s.broadcast = true; s.soTimeout = 3000
             val m = "LUNA?".toByteArray()
@@ -200,23 +211,43 @@ class MainActivity : Activity() {
         if (token == null) { decir("Primero vincúlame con tu PC en Ajustes"); return }
         red {
             val cuerpo = JSONObject().put("token", token).put("frase", frase)
-            fun enviar(ip: String) = pedir("http://$ip:8765/orden", cuerpo).getString("respuesta")
+            fun enviar(ip: String): String {
+                val r = pedir("http://$ip:8765/orden", cuerpo)
+                if (r.has("imagen")) {
+                    val b = android.util.Base64.decode(r.getString("imagen"), android.util.Base64.DEFAULT)
+                    hilo.post { foto.setImageBitmap(BitmapFactory.decodeByteArray(b, 0, b.size)); foto.visibility = android.view.View.VISIBLE }
+                }
+                return r.getString("respuesta")
+            }
             try { enviar(prefs.getString("ip", "")!!) }
             catch (e: ConnectException) { val ip = buscarPc(); prefs.edit().putString("ip", ip).apply(); enviar(ip) }
         }
+    }
+
+    private fun pedirDieta() {
+        val caja = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 0) }
+        val campos = listOf("Edad" to 2, "Sexo para el cálculo (hombre o mujer)" to 1, "Peso en kilos" to 8194,
+            "Estatura en centímetros" to 2, "Alergias o cosas que no comes" to 1)
+            .map { (t, tipo) -> EditText(this).apply { hint = t; inputType = tipo; caja.addView(this) } }
+        AlertDialog.Builder(this).setTitle("Dieta").setView(caja).setPositiveButton("Crear") { _, _ ->
+            anotar("Luna: Preparando tu rutina, puede tardar un par de minutos")
+            alPc("/dieta " + campos.joinToString(";") { it.text.toString().replace(";", ",").trim() })
+        }.show()
     }
 
     private fun ajustes() {
         val caja = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 0) }
         val clave = EditText(this).apply { hint = "Clave de Gemini"; setText(prefs.getString("clave", "")); inputType = 129 }
         val codigo = EditText(this).apply { hint = "Código del PC (6 números)"; inputType = 2 }
-        caja.addView(clave); caja.addView(codigo)
+        val ip = EditText(this).apply { hint = "IP del PC (opcional)"; setText(prefs.getString("ipfija", "")); inputType = 524289 }
+        caja.addView(clave); caja.addView(ip); caja.addView(codigo)
         for ((n, t) in listOf(2 to "Imagen boca cerrada", 3 to "Imagen boca abierta"))
             caja.addView(Button(this).apply { text = t; setOnClickListener {
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), n)
             } })
         AlertDialog.Builder(this).setTitle("Ajustes").setView(caja).setPositiveButton("Guardar") { _, _ ->
-            prefs.edit().putString("clave", clave.text.toString().trim()).apply()
+            prefs.edit().putString("clave", clave.text.toString().trim()).putString("ipfija", ip.text.toString().trim()).apply()
+            if (ip.text.isNotBlank()) prefs.edit().putString("ip", ip.text.toString().trim()).apply()
             if (codigo.text.length == 6) vincular(codigo.text.toString())
         }.show()
     }
